@@ -67,13 +67,13 @@ time:
 ntp_server:
   id: ntp                      # only needed for the BOOT-button lambda below
   time_id: sntp_time           # required
-  # --- Everything below is optional. Values shown are the defaults. ---
-  # port: 123                  # UDP port to listen on
-  # stratum: 3                 # stratum advertised to clients (2-15)
-  # holdover: 24h              # stop answering this long after the last upstream sync
-  # rate_limit: 100            # requests per second, all clients combined
-  # max_clients: 32            # clients remembered in the "clients seen" table
-  # log_size: 50               # recent requests remembered in the log
+  # --- Everything below is optional. Uncomment to change from the default. ---
+  # port: 123                  # UDP port to listen on (default 123)
+  # stratum: 3                 # stratum advertised to clients, 2-15 (default 3)
+  # holdover: 24h              # stop answering this long after the last upstream sync (default 24h)
+  # rate_limit: 100            # requests per second, all clients combined (default 100)
+  # max_clients: 32            # clients remembered in the "clients seen" table (default 32)
+  # log_size: 50               # recent requests remembered in the log (default 50)
   setup_network:               # optional: target of "Restore setup network" (no default)
     ssid: !secret wifi_ssid
     password: !secret wifi_password
