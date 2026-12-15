@@ -20,6 +20,7 @@ CODEOWNERS = []
 DEPENDENCIES = ["wifi", "time"]
 AUTO_LOAD = ["web_server_base", "socket"]
 
+# Names of this component's YAML options.
 CONF_STRATUM = "stratum"
 CONF_HOLDOVER = "holdover"
 CONF_RATE_LIMIT = "rate_limit"
@@ -84,6 +85,7 @@ def _final_validate(config):
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+# Generates the C++ that creates the NTPServer and passes it the options above.
 async def to_code(config):
     paren = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
     var = cg.new_Pvariable(config[CONF_ID], paren)

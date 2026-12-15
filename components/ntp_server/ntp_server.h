@@ -19,6 +19,8 @@
 
 namespace esphome::ntp_server {
 
+// One object, two roles: a Component (ESPHome calls setup() and loop() on it) and an AsyncWebHandler
+// (so it can serve the /ntp pages on ESPHome's shared web server).
 class NTPServer : public Component, public AsyncWebHandler {
  public:
   explicit NTPServer(web_server_base::WebServerBase *base) : base_(base) {}
@@ -50,6 +52,7 @@ class NTPServer : public Component, public AsyncWebHandler {
   void handleRequest(AsyncWebServerRequest *request) override;
 
  protected:
+  // FreeRTOS wants a plain function as a task entry point; it simply calls udp_task_().
   static void task_entry_(void *arg);
   void udp_task_();
 
@@ -62,7 +65,9 @@ class NTPServer : public Component, public AsyncWebHandler {
   time::RealTimeClock *time_{nullptr};
   uint16_t port_{123};
   ntp::EngineConfig cfg_;
+  // All protocol decisions, the client table and the log live in the engine (plain C++, unit-tested on a PC).
   std::unique_ptr<ntp::Engine> engine_;
+  // The UDP service task (see udp_task_).
   TaskHandle_t task_{nullptr};
 
   std::string setup_ssid_;
@@ -72,6 +77,7 @@ class NTPServer : public Component, public AsyncWebHandler {
   Mutex wifi_mu_;
   ntp::WifiInfo wifi_cache_;
   uint32_t last_wifi_poll_{0};
+  // True while a Wi-Fi change is being tried; prev_ssid_/prev_psk_ are the network to fall back to.
   bool rollback_pending_{false};
   std::string prev_ssid_;
   std::string prev_psk_;

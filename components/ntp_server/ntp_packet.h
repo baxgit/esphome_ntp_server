@@ -42,6 +42,7 @@ inline void put_ts(uint8_t *p, const Timestamp &t) {
   put32(p + 4, t.frac);
 }
 
+// The parts of a client's packet that we need.
 struct Request {
   uint8_t version{4};
   uint8_t poll{6};
@@ -67,6 +68,7 @@ inline ParseResult parse_request(const uint8_t *buf, size_t len, Request *out) {
   return ParseResult::OK;
 }
 
+// Everything in our reply that is not simply copied from the request.
 struct ResponseParams {
   uint8_t stratum{3};
   int8_t precision{-10};          // log2 seconds; -10 is ~1 ms, which is what we can honestly promise
@@ -78,6 +80,8 @@ struct ResponseParams {
   Timestamp transmit;             // when the reply leaves
 };
 
+// Lay out the 48-byte server reply. Byte offsets (RFC 5905): 0 flags, 1 stratum, 2 poll, 3 precision,
+// 4 root delay, 8 root dispersion, 12 reference ID, 16 reference time, 24 origin, 32 receive, 40 transmit.
 inline void build_response(const Request &req, const ResponseParams &p, uint8_t out[PACKET_LEN]) {
   std::memset(out, 0, PACKET_LEN);
   out[0] = static_cast<uint8_t>((0u << 6) | (req.version << 3) | 4u);  // LI=0, VN echoed, mode=4 (server)

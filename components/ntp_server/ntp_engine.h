@@ -29,6 +29,7 @@ inline const char *result_name(Result r) {
   }
 }
 
+// One row of the "clients seen" table.
 struct ClientEntry {
   uint32_t ip{0};  // IPv4 address exactly as held in sockaddr_in.sin_addr.s_addr
   uint32_t first_seen{0};
@@ -39,6 +40,7 @@ struct ClientEntry {
   uint8_t version{0};
 };
 
+// One line of the recent-requests ring buffer.
 struct LogEntry {
   uint32_t unix_s{0};
   uint32_t uptime_s{0};
@@ -80,6 +82,7 @@ inline std::string ip_to_string(uint32_t ip) {
   return buf;
 }
 
+// Escape text so it can sit inside a JSON string. SSIDs come from the network, so they are untrusted.
 inline std::string json_escape(const std::string &s) {
   std::string o;
   o.reserve(s.size() + 4);
@@ -103,6 +106,7 @@ inline std::string json_escape(const std::string &s) {
   return o;
 }
 
+// All server state. The UDP task calls handle(); the web task calls status_json(). One mutex guards everything.
 class Engine {
  public:
   using NowFn = Now (*)();
@@ -256,6 +260,8 @@ class Engine {
 
   uint64_t burst_() const { return static_cast<uint64_t>(cfg_.rate_per_s) * 2; }
 
+  // Token bucket rate limiter: tokens refill at rate_per_s and each request costs one; an empty bucket means drop.
+  // Fixed-point micro-tokens avoid floating point.
   bool take_token_(uint64_t mono_us) {
     if (last_mono_us_ != 0 && mono_us > last_mono_us_) {
       tokens_ += static_cast<uint64_t>(cfg_.rate_per_s) * (mono_us - last_mono_us_);  // tokens/s * us = micro-tokens
@@ -270,6 +276,7 @@ class Engine {
     return true;
   }
 
+  // Only answer if upstream has synced since boot, the clock looks real, and the last sync is within holdover.
   bool clock_ok_(const Now &rx, uint32_t *age) const {
     if (!synced_ || rx.sec < MIN_SANE_EPOCH)
       return false;
@@ -277,6 +284,8 @@ class Engine {
     return *age <= cfg_.holdover_s;
   }
 
+  // Append to the ring-buffer log. For requests we answered (or would have, but the clock was unsynced) also update
+  // that client's row, evicting the least recently seen client when the table is full.
   void record_(uint32_t ip, uint8_t version, Result res, const Now &rx, uint32_t uptime_s, bool track_client) {
     if (!log_.empty()) {
       log_[log_head_] = LogEntry{static_cast<uint32_t>(rx.sec), uptime_s, ip, version, res};

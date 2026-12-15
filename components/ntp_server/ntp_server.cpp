@@ -24,6 +24,7 @@ static const char *const TAG = "ntp_server";
 static constexpr uint32_t WIFI_ROLLBACK_MS = 120000;  // revert to the previous network after this long without a link
 static constexpr uint32_t WIFI_SWITCH_DELAY_MS = 1500;  // let the HTTP response leave before the radio restarts
 
+// Current wall-clock time with microseconds, read from the system clock that ESPHome's SNTP client keeps set.
 static ntp::Now clock_now() {
   struct timeval tv;
   gettimeofday(&tv, nullptr);
@@ -32,6 +33,7 @@ static ntp::Now clock_now() {
 
 // ---------------------------------------------------------------- component
 
+// Start-up: create the engine, learn when upstream syncs, register the web pages, start the UDP task.
 void NTPServer::setup() {
   this->engine_ = std::make_unique<ntp::Engine>(this->cfg_);
 
@@ -41,6 +43,7 @@ void NTPServer::setup() {
 
   this->base_->add_handler(this);  // wrapped by the web server's auth + cross-origin middleware
 
+  // Stack 4 KB, priority 5.
   BaseType_t ok = xTaskCreate(&NTPServer::task_entry_, "ntp_udp", 4096, this, 5, &this->task_);
   if (ok != pdPASS) {
     ESP_LOGE(TAG, "Could not start the NTP task");
@@ -62,6 +65,8 @@ void NTPServer::dump_config() {
                 static_cast<unsigned>(this->cfg_.log_size));
 }
 
+// Runs on ESPHome's main loop. It only samples Wi-Fi state every 2 s for the web page, because the HTTP
+// handlers run in a different task and should not poke the Wi-Fi driver themselves.
 void NTPServer::loop() {
   const uint32_t now = millis();
   if (now - this->last_wifi_poll_ >= 2000 || this->last_wifi_poll_ == 0) {
@@ -70,6 +75,7 @@ void NTPServer::loop() {
   }
 }
 
+// Copy the Wi-Fi status into a mutex-protected cache that the HTTP task reads.
 void NTPServer::refresh_wifi_cache_() {
   auto *w = wifi::global_wifi_component;
   ntp::WifiInfo info;
@@ -92,6 +98,7 @@ void NTPServer::refresh_wifi_cache_() {
 
 // ---------------------------------------------------------------- UDP service
 
+// Task entry point: run the server forever (udp_task_ never returns in normal operation).
 void NTPServer::task_entry_(void *arg) {
   static_cast<NTPServer *>(arg)->udp_task_();
   vTaskDelete(nullptr);
@@ -100,6 +107,7 @@ void NTPServer::task_entry_(void *arg) {
 // Runs in its own task so a request is time-stamped within a fraction of a millisecond of arriving,
 // rather than whenever the 16 ms main loop next gets round to it.
 void NTPServer::udp_task_() {
+  // fd < 0 means "socket not open". The loop below (re)opens it, so a failure retries instead of killing the server.
   int fd = -1;
   for (;;) {
     if (fd < 0) {
@@ -128,6 +136,7 @@ void NTPServer::udp_task_() {
       }
     }
 
+    // A request is 48 bytes; the extra room tolerates extension fields, which are ignored.
     uint8_t buf[128];
     struct sockaddr_in src;
     socklen_t src_len = sizeof(src);
@@ -147,6 +156,7 @@ void NTPServer::udp_task_() {
     uint8_t reply[ntp::PACKET_LEN];
     const size_t len = this->engine_->handle(buf, static_cast<size_t>(n), src.sin_addr.s_addr, rx, mono_us,
                                              static_cast<uint32_t>(mono_us / 1000000ULL), &clock_now, reply);
+    // len == 0 means the engine chose to stay silent: invalid packet, rate-limited, or clock not synced.
     if (len > 0)
       ::sendto(fd, reply, len, 0, reinterpret_cast<struct sockaddr *>(&src), src_len);
   }
@@ -154,6 +164,7 @@ void NTPServer::udp_task_() {
 
 // ---------------------------------------------------------------- web UI
 
+// The URLs this component answers; anything else is left to the other web handlers.
 enum class Route : uint8_t { NONE, PAGE, STATUS, WIFI, WIFI_RESTORE, CLEAR };
 
 static Route route_for(AsyncWebServerRequest *request) {
@@ -175,8 +186,10 @@ static Route route_for(AsyncWebServerRequest *request) {
   return Route::NONE;
 }
 
+// The web server asks every handler "is this request yours?" before dispatching it.
 bool NTPServer::canHandle(AsyncWebServerRequest *request) const { return route_for(request) != Route::NONE; }
 
+// Serves the page and the small JSON/POST API under /ntp.
 void NTPServer::handleRequest(AsyncWebServerRequest *request) {
   const Route route = route_for(request);
   if (route == Route::PAGE) {
@@ -214,6 +227,7 @@ void NTPServer::handleRequest(AsyncWebServerRequest *request) {
   }
 }
 
+// JSON snapshot (status, counters, clients, log) that the page polls every 5 seconds.
 void NTPServer::handle_status_(AsyncWebServerRequest *request) {
   ntp::WifiInfo wifi;
   {
@@ -228,6 +242,7 @@ void NTPServer::handle_status_(AsyncWebServerRequest *request) {
   request->send(res);
 }
 
+// Check the form values, then pass the actual switch to the main loop.
 void NTPServer::handle_wifi_(AsyncWebServerRequest *request) {
   const std::string ssid = request->arg("ssid");
   const std::string psk = request->arg("psk");
@@ -252,6 +267,9 @@ void NTPServer::handle_wifi_(AsyncWebServerRequest *request) {
 
 // ---------------------------------------------------------------- Wi-Fi switching
 
+// Switch networks: remember where we were (for rollback), then after a short delay save the new credentials
+// and restart the Wi-Fi radio so it loads them. If the new network is not connected after two minutes,
+// go back to the previous one.
 void NTPServer::apply_wifi_(const std::string &ssid, const std::string &psk, bool arm_rollback) {
   auto *w = wifi::global_wifi_component;
   if (arm_rollback) {
@@ -283,6 +301,7 @@ void NTPServer::apply_wifi_(const std::string &ssid, const std::string &psk, boo
   }
 }
 
+// Rejoin the network named in the YAML's setup_network. Used by the page's button and the BOOT-button recovery.
 void NTPServer::restore_setup_network() {
   if (this->setup_ssid_.empty()) {
     ESP_LOGW(TAG, "restore_setup_network called but no setup_network is configured");
